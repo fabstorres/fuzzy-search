@@ -1,5 +1,5 @@
 mod utils;
-use std::{env, fs::{self, DirEntry}, path::{PathBuf}};
+use std::{env, fs::{self, DirEntry}, path::PathBuf, thread::{self, JoinHandle}};
 
 use crate::utils::damerau_levenshtein;
 
@@ -7,7 +7,7 @@ const MAX_DEPTH : u8 = 5;
 
 fn main() {
     let args : Vec<String> = env::args().collect();
-    let pattern = args.get(1).expect("Expected a pattern or file name").as_str();
+    let pattern = args.get(1).expect("Expected a pattern or file name").clone();
     let mut dir_stack : Vec<(PathBuf, u8)> = vec![(PathBuf::from("."), 0)];
     let mut files_stack : Vec<PathBuf> = Vec::new();
     while let Some((dir, depth)) = dir_stack.pop() {
@@ -21,19 +21,22 @@ fn main() {
         } else { continue; }
     }
 
-    // let files :Vec<String> = files_stack.iter().filter(|path| {
-    //     let path_str = path.to_string_lossy();
-    //     path_str.contains(pattern) || path_str.ends_with(pattern)
-    // }).map(|entry| entry.as_path().as_os_str().to_string_lossy().to_string()).collect();
+    let dl_handles: Vec<JoinHandle<(String, usize)>> = files_stack
+        .into_iter()  // Use into_iter to take ownership
+        .map(|path| {
+            let pattern_clone = pattern.clone(); // Clone pattern for each thread
+            thread::spawn(move || { // Use move to take ownership
+                let path_str = path.to_string_lossy();
+                (path_str.to_string(), damerau_levenshtein(&path_str, &pattern_clone))
+            })
+        })
+        .collect();
 
-    // println!("{:}", files.join("\n"));
+    let mut results: Vec<(String, usize)> = dl_handles
+        .into_iter()
+        .filter_map(|handle| handle.join().ok())
+        .collect();
 
-    let mut files: Vec<(String, usize)> = files_stack.iter().map(|path| {
-        let path_str = path.to_string_lossy();
-        (path_str.to_string(), damerau_levenshtein(&path_str, pattern))
-    }).collect();
-
-    files.sort_by(|left, right| left.1.cmp(&right.1));
-    let top_5_files = &files[..files.len().min(5)];
-    println!("{:?}", top_5_files);
+    results.sort_by(|left, right| left.1.cmp(&right.1));
+    println!("{:?}", &results[..results.len().min(5)])
 }
